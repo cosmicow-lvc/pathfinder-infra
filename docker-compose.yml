@@ -38,7 +38,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:55432:5432"
     volumes:
       - postgres-auth-data:/var/lib/postgresql/data
     healthcheck:
@@ -55,7 +55,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
-      - "127.0.0.1:5433:5432"
+      - "127.0.0.1:55433:5432"
     volumes:
       - postgres-buses-data:/var/lib/postgresql/data
     healthcheck:
@@ -72,7 +72,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
-      - "127.0.0.1:5434:5432"
+      - "127.0.0.1:55434:5432"
     volumes:
       - postgres-rutas-data:/var/lib/postgresql/data
     healthcheck:

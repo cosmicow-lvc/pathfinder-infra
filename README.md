@@ -31,9 +31,9 @@ desde el host en `localhost:9092` y desde otros contenedores Compose en
 
 | Servicio | Base de datos | Puerto local |
 |---|---|---:|
-| `postgres-auth` | `pathfinder_auth` | 5432 |
-| `postgres-buses` | `pathfinder_buses` | 5433 |
-| `postgres-rutas` | `pathfinder_rutas` | 5434 |
+| `postgres-auth` | `pathfinder_auth` | 55432 |
+| `postgres-buses` | `pathfinder_buses` | 55433 |
+| `postgres-rutas` | `pathfinder_rutas` | 55434 |
 
 Las tres bases usan el usuario y contraseña `postgres` (solo para desarrollo
 local). Los datos persisten en volúmenes Docker. Para detener los servicios sin
