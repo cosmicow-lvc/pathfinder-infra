@@ -1,0 +1,38 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-init-topics
+  namespace: pathfinder
+spec:
+  ttlSecondsAfterFinished: 100
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: create-topics
+          image: apache/kafka:3.9.0
+          command:
+            - /bin/bash
+            - -c
+            - |
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
+
+              TOPICS=(
+                "buses.driver.list"
+                "buses.driver.created"
+                "buses.vehicle.list"
+                "rutas.route.optimized"
+                "auth.user.created"
+              )
+
+              for topic in "${TOPICS[@]}"; do
+                echo "Creando topic: $topic"
+                /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 \
+                  --create --if-not-exists \
+                  --topic "$topic" \
+                  --partitions 1 \
+                  --replication-factor 1
+              done
+
+              echo "Topics actuales:"
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list

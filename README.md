@@ -56,29 +56,11 @@ Para levantar el entorno de Pathfinder en Kubernetes utilizamos un clúster loca
 
 Elige una de las dos alternativas para inicializar el clúster local.
 
-### Opción A: Docker Desktop (recomendado)
+### Opción Docker Desktop
 
 1. Abre **Docker Desktop > Settings > Kubernetes**.
 2. Marca **Enable Kubernetes** y haz clic en **Apply & restart**.
 3. Espera hasta que el indicador inferior de Kubernetes esté en verde.
-
-> **Nota:** con el aprovisionador `kubeadm` de Docker Desktop, Kubernetes comparte las imágenes del daemon local de Docker, por lo que cualquier imagen construida con `docker build` queda disponible para los pods. Esto no ocurre automáticamente con el aprovisionador `kind`.
-
-### Opción B: `kind` (alternativa)
-
-Desde la raíz del repositorio, ejecuta:
-
-```bash
-kind create cluster --config kind-config.yaml
-```
-
-Este archivo ya deja mapeados los puertos `3000` para el BFF y `3001` para `mcp-optimizer`.
-
-Cada imagen construida localmente debe cargarse en el clúster:
-
-```bash
-kind load docker-image <imagen>:<tag> --name <nombre-del-cluster>
-```
 
 ## 2. Creación del namespace y configuración del contexto
 
@@ -119,6 +101,55 @@ kubectl get configmap pathfinder-config && kubectl get secret pathfinder-secrets
 
 > **Nota de seguridad:** el archivo `k8s/02-secrets.yaml` está ignorado en `.gitignore` para evitar subir claves reales al repositorio.
 
-## Notas de integración entre servicios
+## 4. Despliegue de Kafka, Kafka UI y creación de topics
 
-- **Listado de conductores (`buses.driver.list`):** en `gateway/bbf-gateway/src/buses/buses.service.ts`, el método `listDrivers()` normaliza la respuesta de Kafka de `ms-buses` extrayendo `response.items` (manteniendo compatibilidad con arreglos directos `[]`) para cumplir con el contrato `[Driver!]!` de GraphQL sin modificar el servicio en Go.
+Despliega el broker de Kafka en modo KRaft (`apache/kafka:3.9.0`, puerto interno `29092`) junto con su almacenamiento persistente y la interfaz web `kafka-ui`:
+
+```bash
+kubectl apply -f k8s/03-kafka.yaml
+kubectl rollout status deployment/kafka --timeout=120s
+```
+
+Una vez que el pod de Kafka esté en estado `Running`, ejecuta el `Job` que inicializa los 5 topics del sistema:
+
+- `auth.user.created`
+- `buses.driver.created`
+- `buses.driver.list`
+- `buses.vehicle.list`
+- `rutas.route.optimized`
+
+```bash
+kubectl apply -f k8s/04-kafka-topics.yaml
+kubectl wait --for=condition=complete job/kafka-init-topics --timeout=90s
+kubectl logs job/kafka-init-topics
+```
+
+Para verificar los recursos de mensajería o abrir `kafka-ui` en el navegador (<http://localhost:8088>):
+
+```bash
+kubectl get pods,svc,pvc -n pathfinder
+kubectl port-forward svc/kafka-ui 8088:8080 -n pathfinder
+```
+
+## 5. Despliegue de bases de datos PostgreSQL (`StatefulSet`)
+
+Levanta las tres instancias aisladas de PostgreSQL 16 (`pathfinder_auth`, `pathfinder_buses` y `pathfinder_rutas`), cada una gestionada mediante su propio `StatefulSet`, volumen persistente (`PVC`) y `Service` interno en el puerto `5432`:
+
+```bash
+kubectl apply -f k8s/05-postgres.yaml
+kubectl rollout status statefulset/postgres-auth --timeout=120s
+kubectl rollout status statefulset/postgres-buses --timeout=120s
+kubectl rollout status statefulset/postgres-rutas --timeout=120s
+```
+
+Para verificar que los `StatefulSet`, sus pods (`-0`), los servicios y los `PVC` estén activos y vinculados (`Bound`):
+
+```bash
+kubectl get statefulsets,pods,svc,pvc -n pathfinder
+```
+
+Opcionalmente, puedes comprobar la conexión directa a cualquiera de las bases de datos:
+
+```bash
+kubectl exec -it postgres-auth-0 -n pathfinder -- psql -U postgres -d pathfinder_auth -c "\conninfo"
+```

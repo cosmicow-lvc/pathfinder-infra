@@ -4,22 +4,23 @@ metadata:
   name: pathfinder-config
   namespace: pathfinder
 data:
-  # --- Kafka ---
-  KAFKA_BROKERS: "kafka:9092"
+  # --- Kafka (puerto interno 29092 igual que en docker-compose) ---
+  KAFKA_BROKERS: "kafka:29092"
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
   KAFKA_CLIENT_ID: "pathfinder-cluster"
 
-  # --- Bases de Datos (Hosts, Puertos y Nombres) ---
+  # --- Bases de Datos ---
   AUTH_DB_HOST: "postgres-auth"
   AUTH_DB_PORT: "5432"
-  AUTH_DB_NAME: "auth_db"
+  AUTH_DB_NAME: "pathfinder_auth"
 
   BUSES_DB_HOST: "postgres-buses"
   BUSES_DB_PORT: "5432"
-  BUSES_DB_NAME: "buses_db"
+  BUSES_DB_NAME: "pathfinder_buses"
 
   RUTAS_DB_HOST: "postgres-rutas"
   RUTAS_DB_PORT: "5432"
-  RUTAS_DB_NAME: "rutas_db"
+  RUTAS_DB_NAME: "pathfinder_rutas"
 
   # --- Endpoints Internos entre Microservicios ---
   AUTH_GRPC_URL: "ms-auth:50051"

@@ -1,0 +1,208 @@
+# ==========================================
+# 1. POSTGRES-AUTH (pathfinder_auth)
+# ==========================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-auth
+  namespace: pathfinder
+spec:
+  selector:
+    app: postgres-auth
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres-auth
+  namespace: pathfinder
+spec:
+  serviceName: "postgres-auth"
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres-auth
+  template:
+    metadata:
+      labels:
+        app: postgres-auth
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: "pathfinder_auth"
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: postgres-auth-data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-d", "pathfinder_auth"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres-auth-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+
+# ==========================================
+# 2. POSTGRES-BUSES (pathfinder_buses)
+# ==========================================
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-buses
+  namespace: pathfinder
+spec:
+  selector:
+    app: postgres-buses
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres-buses
+  namespace: pathfinder
+spec:
+  serviceName: "postgres-buses"
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres-buses
+  template:
+    metadata:
+      labels:
+        app: postgres-buses
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: "pathfinder_buses"
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: postgres-buses-data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-d", "pathfinder_buses"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres-buses-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+
+# ==========================================
+# 3. POSTGRES-RUTAS (pathfinder_rutas)
+# ==========================================
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-rutas
+  namespace: pathfinder
+spec:
+  selector:
+    app: postgres-rutas
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres-rutas
+  namespace: pathfinder
+spec:
+  serviceName: "postgres-rutas"
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres-rutas
+  template:
+    metadata:
+      labels:
+        app: postgres-rutas
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: "pathfinder_rutas"
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: postgres-rutas-data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-d", "pathfinder_rutas"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres-rutas-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
