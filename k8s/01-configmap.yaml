@@ -27,3 +27,4 @@ data:
   MCP_OPTIMIZER_URL: "http://mcp-optimizer:3001"
   BFF_PORT: "3000"
   MCP_PORT: "3001"
+  CORS_ORIGIN: "http://localhost:3001"

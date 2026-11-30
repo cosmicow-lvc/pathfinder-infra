@@ -1,4 +1,17 @@
 services:
+  frontend:
+    build:
+      context: ../pathfinder-frontend
+      dockerfile: Dockerfile
+    image: pathfinder/frontend:local
+    ports:
+      - "127.0.0.1:3001:80"
+    environment:
+      VITE_GRAPHQL_URL: "http://localhost:3000/graphql"
+      VITE_USE_MOCKS: "false"
+    depends_on:
+      - bbf-gateway
+
   ms-auth:
     image: pathfinder/ms-auth:local
     build: ./ms-auth
@@ -16,3 +29,9 @@ services:
       context: ./gateway/bbf-gateway
       dockerfile: Dockerfile
     image: pathfinder/bbf-gateway:local
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      CORS_ORIGIN: "http://localhost:3001"

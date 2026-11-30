@@ -390,6 +390,11 @@ spec:
                 secretKeyRef:
                   name: pathfinder-secrets
                   key: MCP_API_TOKEN
+            - name: CORS_ORIGIN
+              valueFrom:
+                configMapKeyRef:
+                  name: pathfinder-config
+                  key: CORS_ORIGIN
           volumeMounts:
             - name: auth-proto
               mountPath: /app/contracts
