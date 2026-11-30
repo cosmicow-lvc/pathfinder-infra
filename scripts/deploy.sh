@@ -38,7 +38,7 @@ docker build -t "${images[0]}" ./ms-auth
 docker build -t "${images[1]}" ./ms-buses
 docker build -t "${images[2]}" ./ms-rutas/ms_rutas
 docker build -t "${images[3]}" ./mcp-server/mcp-optimizer
-docker build -t "${images[4]}" ../pathfinder-bff-gateway/bbf-gateway
+docker build -t "${images[4]}" ./gateway/bbf-gateway
 
 log "Importando imágenes al nodo Kind, si corresponde"
 if docker inspect "$K8S_NODE" >/dev/null 2>&1; then
