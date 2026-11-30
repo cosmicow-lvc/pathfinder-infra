@@ -48,3 +48,23 @@ Para borrar también los datos persistidos y empezar de cero:
 ```powershell
 docker compose down -v
 ```
+## Despliegue en Kubernetes Local
+
+Para ejecutar todo el ecosistema de **Pathfinder** en Kubernetes utilizamos un clúster local (mediante **Docker Desktop** o **kind**) bajo el namespace `pathfinder`.
+
+### 1. Requisitos previos
+* **Con Docker Desktop (Recomendado):**
+  1. Abrir **Docker Desktop** -> **Settings** -> **Kubernetes**.
+  2. Marcar **Enable Kubernetes** y hacer clic en **Apply & restart** hasta que el indicador de estado esté en verde.
+* **Con `kind` (Alternativa):**
+  1. Ejecutar `kind create cluster --config kind-config.yaml` desde la raíz del repositorio (expone los puertos `3000` para el BFF y `3001` para `mcp-optimizer`).
+
+### 2. Creación del namespace y configuración de contexto
+Ejecutar en la terminal para inicializar el espacio de trabajo del proyecto:
+
+```bash
+kubectl get nodes
+kubectl apply -f k8s/00-namespace.yaml
+kubectl config set-context --current --namespace=pathfinder
+
+kubectl get ns pathfinder && kubectl config view --minify | grep namespace:
