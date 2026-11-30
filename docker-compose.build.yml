@@ -1,0 +1,18 @@
+services:
+  ms-auth:
+    image: pathfinder/ms-auth:local
+    build: ./ms-auth
+  ms-buses:
+    image: pathfinder/ms-buses:local
+    build: ./ms-buses
+  ms-rutas:
+    image: pathfinder/ms-rutas:local
+    build: ./ms-rutas/ms_rutas
+  mcp-optimizer:
+    image: pathfinder/mcp-optimizer:local
+    build: ./mcp-server/mcp-optimizer
+  bbf-gateway:
+    build:
+      context: ./gateway/bbf-gateway
+      dockerfile: Dockerfile
+    image: pathfinder/bbf-gateway:local

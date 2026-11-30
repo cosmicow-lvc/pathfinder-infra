@@ -1,0 +1,425 @@
+# ==========================================
+# 1. MS-AUTH (.NET 11 gRPC)
+# ==========================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ms-auth
+  namespace: pathfinder
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ms-auth
+  template:
+    metadata:
+      labels:
+        app: ms-auth
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: ms-auth
+          image: pathfinder/ms-auth:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://+:8080"
+            - name: ConnectionStrings__AuthDatabase
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: AUTH_DATABASE_URL
+            - name: Jwt__SigningKey
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: JWT_SECRET
+            - name: Jwt__Issuer
+              value: "pathfinder-ms-auth"
+            - name: Jwt__Audience
+              value: "pathfinder-bff"
+            - name: KAFKA_BROKERS
+              valueFrom:
+                configMapKeyRef:
+                  name: pathfinder-config
+                  key: KAFKA_BROKERS
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "384Mi"
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ms-auth
+  namespace: pathfinder
+spec:
+  selector:
+    app: ms-auth
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: 8080
+
+# ==========================================
+# 2. MS-BUSES (Go + HTTP /healthz + Kafka)
+# ==========================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ms-buses
+  namespace: pathfinder
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ms-buses
+  template:
+    metadata:
+      labels:
+        app: ms-buses
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: ms-buses
+          image: pathfinder/ms-buses:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: APP_ENV
+              value: "production"
+            - name: PORT
+              value: "8080"
+            - name: POSTGRES_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: BUSES_DATABASE_URL
+            - name: KAFKA_BROKERS
+              valueFrom:
+                configMapKeyRef:
+                  name: pathfinder-config
+                  key: KAFKA_BROKERS
+            - name: KAFKA_TOPIC
+              value: "buses.events.v1"
+            - name: KAFKA_BFF_COMMANDS_TOPIC
+              value: "buses.commands.v1"
+            - name: KAFKA_BUS_VALIDATION_TOPIC
+              value: "buses.validation.requests.v1"
+            - name: KAFKA_REPLY_TOPICS
+              value: "bff.replies.v1,routes.replies.v1"
+            - name: KAFKA_CONSUMER_GROUP
+              value: "pathfinder-buses-bff-v1"
+            - name: KAFKA_ROUTES_CONSUMER_GROUP
+              value: "pathfinder-buses-routes-v1"
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "300m"
+              memory: "256Mi"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ms-buses
+  namespace: pathfinder
+spec:
+  selector:
+    app: ms-buses
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+
+# ==========================================
+# 3. MS-RUTAS (Spring Boot + Actuator)
+# ==========================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ms-rutas
+  namespace: pathfinder
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ms-rutas
+  template:
+    metadata:
+      labels:
+        app: ms-rutas
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: ms-rutas
+          image: pathfinder/ms-rutas:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: SERVER_PORT
+              value: "8080"
+            - name: DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: RUTAS_JDBC_URL
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: POSTGRES_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: POSTGRES_PASSWORD
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              valueFrom:
+                configMapKeyRef:
+                  name: pathfinder-config
+                  key: KAFKA_BROKERS
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "384Mi"
+            limits:
+              cpu: "1000m"
+              memory: "768Mi"
+          startupProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ms-rutas
+  namespace: pathfinder
+spec:
+  selector:
+    app: ms-rutas
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+
+# ==========================================
+# 4. MCP-OPTIMIZER (Node.js + Anthropic)
+# ==========================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-optimizer
+  namespace: pathfinder
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mcp-optimizer
+  template:
+    metadata:
+      labels:
+        app: mcp-optimizer
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: mcp-optimizer
+          image: pathfinder/mcp-optimizer:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: HOST
+              value: "0.0.0.0"
+            - name: PORT
+              value: "3000"
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: ANTHROPIC_API_KEY
+            - name: MCP_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: MCP_API_TOKEN
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "384Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-optimizer
+  namespace: pathfinder
+spec:
+  selector:
+    app: mcp-optimizer
+  ports:
+    - name: http
+      port: 3001
+      targetPort: 3000
+
+# ==========================================
+# 5. BBF-GATEWAY (NestJS GraphQL BFF)
+# ==========================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bbf-gateway
+  namespace: pathfinder
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bbf-gateway
+  template:
+    metadata:
+      labels:
+        app: bbf-gateway
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: bbf-gateway
+          image: pathfinder/bbf-gateway:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: pathfinder-config
+                  key: BFF_PORT
+            - name: AUTH_GRPC_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: pathfinder-config
+                  key: AUTH_GRPC_URL
+            - name: MCP_OPTIMIZER_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: pathfinder-config
+                  key: MCP_OPTIMIZER_URL
+            - name: KAFKA_BROKERS
+              valueFrom:
+                configMapKeyRef:
+                  name: pathfinder-config
+                  key: KAFKA_BROKERS
+            - name: KAFKA_CLIENT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: pathfinder-config
+                  key: KAFKA_CLIENT_ID
+            - name: KAFKA_GROUP_ID
+              value: "bff-gateway-client"
+            - name: MCP_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: MCP_API_TOKEN
+          volumeMounts:
+            - name: auth-proto
+              mountPath: /app/contracts
+              readOnly: true
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "192Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          readinessProbe:
+            tcpSocket:
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 3000
+            initialDelaySeconds: 45
+            periodSeconds: 10
+      volumes:
+        - name: auth-proto
+          configMap:
+            name: auth-proto-contract
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bbf-gateway
+  namespace: pathfinder
+spec:
+  selector:
+    app: bbf-gateway
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
