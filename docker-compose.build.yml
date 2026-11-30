@@ -35,3 +35,13 @@ services:
       NODE_ENV: production
       PORT: 3000
       CORS_ORIGIN: "http://localhost:3001"
+      AUTH_GRPC_URL: "ms-auth:50051"
+      MCP_OPTIMIZER_URL: "http://mcp-optimizer:3000"
+      KAFKA_BROKERS: "kafka:29092"
+      KAFKA_CLIENT_ID: "pathfinder-docker"
+      KAFKA_GROUP_ID: "bff-gateway-client"
+    depends_on:
+      - ms-auth
+      - ms-buses
+      - ms-rutas
+      - mcp-optimizer
