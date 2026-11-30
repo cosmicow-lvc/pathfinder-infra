@@ -124,7 +124,7 @@ spec:
             - name: KAFKA_BUS_VALIDATION_TOPIC
               value: "buses.validation.requests.v1"
             - name: KAFKA_REPLY_TOPICS
-              value: "bff.replies.v1,routes.replies.v1"
+              value: "bff.replies.v1,routes.replies.v1,bus.validate.reply,buses.driver.list.reply,buses.driver.create.reply,buses.bus.list.reply,buses.bus.get.reply,buses.bus.create.reply,buses.bus.change-status.reply"
             - name: KAFKA_CONSUMER_GROUP
               value: "pathfinder-buses-bff-v1"
             - name: KAFKA_ROUTES_CONSUMER_GROUP
@@ -286,6 +286,11 @@ spec:
                 secretKeyRef:
                   name: pathfinder-secrets
                   key: ANTHROPIC_API_KEY
+            - name: ANTHROPIC_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: ANTHROPIC_MODEL
             - name: MCP_API_TOKEN
               valueFrom:
                 secretKeyRef:

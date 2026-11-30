@@ -4,35 +4,52 @@ metadata:
   name: kafka-init-topics
   namespace: pathfinder
 spec:
-  ttlSecondsAfterFinished: 100
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 300
   template:
     spec:
       restartPolicy: OnFailure
       containers:
         - name: create-topics
           image: apache/kafka:3.9.0
-          command:
-            - /bin/bash
-            - -c
+          command: ["/bin/bash", "-ec"]
+          args:
             - |
-              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
+              BOOTSTRAP="kafka:29092"
+              echo "Esperando Kafka en ${BOOTSTRAP}..."
+              for i in $(seq 1 60); do
+                if /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP" --list >/dev/null 2>&1; then
+                  break
+                fi
+                if [ "$i" -eq 60 ]; then
+                  echo "Kafka no estuvo disponible a tiempo" >&2
+                  exit 1
+                fi
+                sleep 2
+              done
 
               TOPICS=(
-                "buses.driver.list"
-                "buses.driver.created"
-                "buses.vehicle.list"
-                "rutas.route.optimized"
-                "auth.user.created"
+                rutas.city.list rutas.city.get rutas.city.create rutas.city.update rutas.city.delete
+                rutas.ruta.list rutas.ruta.get rutas.ruta.create rutas.ruta.delete
+                rutas.travel.list rutas.travel.get rutas.travel.create rutas.travel.update
+                buses.driver.list buses.driver.create
+                buses.bus.list buses.bus.get buses.bus.create buses.bus.change-status
+                buses.commands.v1 buses.validation.requests.v1
+                bus.validate bus.validate.reply bus.status.changed travel.created
+                buses.events.v1 bff.replies.v1 routes.replies.v1
               )
 
               for topic in "${TOPICS[@]}"; do
-                echo "Creando topic: $topic"
-                /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 \
-                  --create --if-not-exists \
-                  --topic "$topic" \
-                  --partitions 1 \
-                  --replication-factor 1
+                /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP" \
+                  --create --if-not-exists --topic "$topic" \
+                  --partitions 1 --replication-factor 1
+                case "$topic" in
+                  rutas.*|buses.driver.*|buses.bus.*)
+                    /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP" \
+                      --create --if-not-exists --topic "${topic}.reply" \
+                      --partitions 1 --replication-factor 1
+                    ;;
+                esac
               done
-
-              echo "Topics actuales:"
-              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
+              echo "Topics disponibles:"
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP" --list

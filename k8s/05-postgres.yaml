@@ -55,7 +55,7 @@ spec:
               mountPath: /var/lib/postgresql/data
           readinessProbe:
             exec:
-              command: ["pg_isready", "-U", "postgres", "-d", "pathfinder_auth"]
+              command: ["sh", "-ec", "pg_isready -U \"$POSTGRES_USER\" -d pathfinder_auth"]
             initialDelaySeconds: 5
             periodSeconds: 5
   volumeClaimTemplates:
@@ -125,7 +125,7 @@ spec:
               mountPath: /var/lib/postgresql/data
           readinessProbe:
             exec:
-              command: ["pg_isready", "-U", "postgres", "-d", "pathfinder_buses"]
+              command: ["sh", "-ec", "pg_isready -U \"$POSTGRES_USER\" -d pathfinder_buses"]
             initialDelaySeconds: 5
             periodSeconds: 5
   volumeClaimTemplates:
@@ -195,7 +195,7 @@ spec:
               mountPath: /var/lib/postgresql/data
           readinessProbe:
             exec:
-              command: ["pg_isready", "-U", "postgres", "-d", "pathfinder_rutas"]
+              command: ["sh", "-ec", "pg_isready -U \"$POSTGRES_USER\" -d pathfinder_rutas"]
             initialDelaySeconds: 5
             periodSeconds: 5
   volumeClaimTemplates:

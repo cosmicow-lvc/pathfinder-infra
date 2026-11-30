@@ -1,63 +1,86 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 export MSYS_NO_PATHCONV=1
 
-NAMESPACE="pathfinder"
-K8S_NODE="desktop-control-plane"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
 
-echo "=== 1/5 Construyendo ms-auth ==="
-docker build -t pathfinder/ms-auth:local ./ms-auth
+NAMESPACE="${NAMESPACE:-pathfinder}"
+K8S_NODE="${K8S_NODE:-desktop-control-plane}"
+ROLLOUT_TIMEOUT="${ROLLOUT_TIMEOUT:-240s}"
 
-echo "=== 2/5 Construyendo ms-buses ==="
-docker build -t pathfinder/ms-buses:local ./ms-buses
+log() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+die() { echo "ERROR: $*" >&2; exit 1; }
 
-echo "=== 3/5 Construyendo ms-rutas ==="
-docker build -t pathfinder/ms-rutas:local ./ms-rutas/ms_rutas
+command -v kubectl >/dev/null || die "kubectl no está instalado"
+command -v docker >/dev/null || die "docker no está instalado"
+kubectl cluster-info >/dev/null 2>&1 || die "No hay conexión con el clúster Kubernetes actual"
+[[ -f k8s/02-secrets.yaml ]] || die "Falta k8s/02-secrets.yaml. Créalo desde k8s/02-secrets.example.yaml y configura sus valores."
+[[ -f contracts/auth.proto && -f contracts/schema.graphql ]] || die "Faltan contratos en contracts/"
 
-echo "=== 4/5 Construyendo mcp-optimizer ==="
-docker build -t pathfinder/mcp-optimizer:local ./mcp-server/mcp-optimizer
+log "Construyendo imágenes locales"
+images=(
+  pathfinder/ms-auth:local
+  pathfinder/ms-buses:local
+  pathfinder/ms-rutas:local
+  pathfinder/mcp-optimizer:local
+  pathfinder/bbf-gateway:local
+)
+docker build -t "${images[0]}" ./ms-auth
+docker build -t "${images[1]}" ./ms-buses
+docker build -t "${images[2]}" ./ms-rutas/ms_rutas
+docker build -t "${images[3]}" ./mcp-server/mcp-optimizer
+docker build -t "${images[4]}" ./gateway/bbf-gateway
 
-echo "=== 5/5 Construyendo bbf-gateway ==="
-docker build -t pathfinder/bbf-gateway:local ./gateway/bbf-gateway
-
-echo "=== Cargando imágenes en el nodo de Kubernetes ($K8S_NODE) ==="
-for img in \
-  pathfinder/ms-auth:local \
-  pathfinder/ms-buses:local \
-  pathfinder/ms-rutas:local \
-  pathfinder/mcp-optimizer:local \
-  pathfinder/bbf-gateway:local; do
-  echo " -> Importando $img"
-  docker save "$img" | docker exec -i "$K8S_NODE" ctr -n k8s.io images import -
-done
-
-echo "=== Aplicando manifiestos de Kubernetes en orden (00 -> 06) ==="
-if [ ! -f "k8s/02-secrets.yaml" ]; then
-  echo "ERROR: Falta k8s/02-secrets.yaml (créalo desde k8s/02-secrets.example.yaml)."
-  exit 1
+log "Importando imágenes al nodo Kind, si corresponde"
+if docker inspect "$K8S_NODE" >/dev/null 2>&1; then
+  for img in "${images[@]}"; do
+    echo " -> $img"
+    docker save "$img" | docker exec -i "$K8S_NODE" ctr -n k8s.io images import -
+  done
+else
+  echo "No existe el contenedor '$K8S_NODE'; se asume Docker Desktop u otro runtime con imágenes compartidas."
 fi
 
-for file in $(ls k8s/[0-9][0-9]-*.yaml | sort); do
-  if [[ "$file" == *".example.yaml" ]]; then
-    continue
-  fi
-  echo " -> Aplicando $file"
-  kubectl apply -f "$file"
-done
-
-echo "=== Sincronizando contratos en ConfigMap (auth.proto + schema.graphql) ==="
+log "Aplicando namespace, configuración y secretos"
+kubectl apply -f k8s/00-namespace.yaml
+kubectl apply -f k8s/01-configmap.yaml
+kubectl apply -f k8s/02-secrets.yaml
 kubectl create configmap auth-proto-contract \
   --from-file=auth.proto=contracts/auth.proto \
   --from-file=schema.graphql=contracts/schema.graphql \
-  -n "$NAMESPACE" \
-  --dry-run=client -o yaml | kubectl apply -f -
+  -n "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
 
-echo "=== Esperando infraestructura base (StatefulSets) ==="
-kubectl rollout status statefulset -n "$NAMESPACE" --timeout=180s || true
+log "Desplegando Kafka y PostgreSQL"
+kubectl apply -f k8s/03-kafka.yaml
+kubectl apply -f k8s/05-postgres.yaml
+kubectl rollout status deployment/kafka -n "$NAMESPACE" --timeout="$ROLLOUT_TIMEOUT"
+kubectl rollout status statefulset/postgres-auth -n "$NAMESPACE" --timeout="$ROLLOUT_TIMEOUT"
+kubectl rollout status statefulset/postgres-buses -n "$NAMESPACE" --timeout="$ROLLOUT_TIMEOUT"
+kubectl rollout status statefulset/postgres-rutas -n "$NAMESPACE" --timeout="$ROLLOUT_TIMEOUT"
 
-echo "=== Reiniciando y verificando microservicios ==="
-kubectl rollout restart deployment/ms-auth deployment/ms-buses deployment/ms-rutas deployment/mcp-optimizer deployment/bbf-gateway -n "$NAMESPACE"
-kubectl rollout status deployment/ms-auth deployment/ms-buses deployment/ms-rutas deployment/mcp-optimizer deployment/bbf-gateway -n "$NAMESPACE" --timeout=180s
+log "Creando topics Kafka requeridos por los contratos"
+kubectl delete job kafka-init-topics -n "$NAMESPACE" --ignore-not-found=true
+kubectl apply -f k8s/04-kafka-topics.yaml
+kubectl wait --for=condition=complete job/kafka-init-topics -n "$NAMESPACE" --timeout=180s
 
-echo "=== Estado final de los pods ==="
-kubectl get pods -n "$NAMESPACE"
+log "Ejecutando migraciones de ms-buses"
+kubectl create configmap ms-buses-migrations \
+  --from-file=./ms-buses/migrations \
+  -n "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+kubectl delete job migrate-ms-buses -n "$NAMESPACE" --ignore-not-found=true
+kubectl apply -f k8s/07-ms-buses-migrations.yaml
+kubectl wait --for=condition=complete job/migrate-ms-buses -n "$NAMESPACE" --timeout=180s || {
+  kubectl logs job/migrate-ms-buses -n "$NAMESPACE" --all-containers=true || true
+  die "Fallaron las migraciones de ms-buses"
+}
+
+log "Desplegando microservicios"
+kubectl apply -f k8s/06-microservices.yaml
+for deployment in ms-auth ms-buses ms-rutas mcp-optimizer bbf-gateway; do
+  echo "Esperando deployment/$deployment..."
+  kubectl rollout status "deployment/$deployment" -n "$NAMESPACE" --timeout="$ROLLOUT_TIMEOUT"
+done
+
+log "Estado final"
+kubectl get pods,svc,pvc,jobs -n "$NAMESPACE" -o wide

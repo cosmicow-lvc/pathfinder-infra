@@ -1,0 +1,198 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-databases
+  namespace: pathfinder
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: seed
+          image: postgres:16-alpine
+          env:
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: POSTGRES_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: POSTGRES_PASSWORD
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              wait_for_table() {
+                host="$1"
+                db="$2"
+                table="$3"
+                echo "Esperando $host/$db (tabla $table)..."
+                until pg_isready -h "$host" -p 5432 -U "$PGUSER" -d "$db" >/dev/null 2>&1 \
+                  && psql -h "$host" -U "$PGUSER" -d "$db" -tAc "SELECT to_regclass('$table') IS NOT NULL;" | grep -qx "t"; do
+                  sleep 2
+                done
+              }
+
+              wait_for_table postgres-auth pathfinder_auth "public.users"
+              wait_for_table postgres-buses pathfinder_buses "public.buses"
+              wait_for_table postgres-rutas pathfinder_rutas "public.travels"
+
+              echo "=== 1/3 Semillando pathfinder_auth ==="
+              psql -h postgres-auth -U "$PGUSER" -d pathfinder_auth -v ON_ERROR_STOP=1 <<'SQL'
+              CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+              INSERT INTO roles ("Id", "Nombre", "Description", "UpdatedAt", "CreatedAt")
+              VALUES
+                (1, 'admin', 'Administrador del sistema', NOW(), NOW()),
+                (2, 'user', 'Usuario estándar', NOW(), NOW())
+              ON CONFLICT ("Id") DO NOTHING;
+
+              WITH admin_user AS (
+                INSERT INTO users ("Id", "Email", "PasswordHash", "Nombre", "Activo", "UpdatedAt", "CreatedAt")
+                SELECT
+                  gen_random_uuid(),
+                  'admin.seed@pathfinder.cl',
+                  crypt('Pathfinder123!', gen_salt('bf', 12)),
+                  'Admin Seed',
+                  TRUE,
+                  NOW(),
+                  NOW()
+                WHERE NOT EXISTS (
+                  SELECT 1 FROM users WHERE "Email" = 'admin.seed@pathfinder.cl'
+                )
+                RETURNING "Id"
+              )
+              INSERT INTO roles_users ("UserId", "RoleId", "AssignedAt")
+              SELECT "Id", 1, NOW() FROM admin_user
+              ON CONFLICT DO NOTHING;
+
+              WITH new_users AS (
+                INSERT INTO users ("Id", "Email", "PasswordHash", "Nombre", "Activo", "UpdatedAt", "CreatedAt")
+                SELECT
+                  gen_random_uuid(),
+                  'user.' || substr(md5(random()::text), 1, 8) || '@pathfinder.cl',
+                  crypt('Pathfinder123!', gen_salt('bf', 12)),
+                  (ARRAY['Camila Soto', 'Matías Rojas', 'Valentina Muñoz', 'Benjamín Silva', 'Sofía Contreras', 'Tomás Herrera'])[1 + floor(random() * 6)::int],
+                  TRUE,
+                  NOW(),
+                  NOW()
+                FROM generate_series(1, 5)
+                RETURNING "Id"
+              )
+              INSERT INTO roles_users ("UserId", "RoleId", "AssignedAt")
+              SELECT "Id", 2, NOW() FROM new_users
+              ON CONFLICT DO NOTHING;
+              SQL
+
+              echo "=== 2/3 Semillando pathfinder_buses ==="
+              psql -h postgres-buses -U "$PGUSER" -d pathfinder_buses -v ON_ERROR_STOP=1 <<'SQL'
+              CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+              WITH inserted_drivers AS (
+                INSERT INTO driver (id, nombre, telefono, rut, activo)
+                SELECT
+                  gen_random_uuid(),
+                  (ARRAY['Carlos Pérez', 'Juan González', 'María López', 'Pedro Martínez', 'Ana Díaz', 'Luis Morales', 'Elena Castro', 'Diego Vargas'])[1 + floor(random() * 8)::int],
+                  '+569' || (10000000 + floor(random() * 89999999)::bigint)::text,
+                  (10000000 + floor(random() * 15000000)::bigint)::text || '-' || (ARRAY['0','1','2','3','4','5','6','7','8','9','K'])[1 + floor(random() * 11)::int],
+                  TRUE
+                FROM generate_series(1, 8)
+                ON CONFLICT (rut) DO NOTHING
+                RETURNING id
+              ),
+              driver_pool AS (
+                SELECT id FROM inserted_drivers
+                UNION ALL
+                SELECT id FROM driver WHERE activo = TRUE
+              ),
+              driver_arr AS (
+                SELECT ARRAY(SELECT id FROM driver_pool) AS ids
+              )
+              INSERT INTO buses (id, driver_id, patente, empresa, estado, updated_at, created_at)
+              SELECT
+                gen_random_uuid(),
+                driver_arr.ids[1 + floor(random() * array_length(driver_arr.ids, 1))::int],
+                chr(65 + floor(random() * 26)::int) || chr(65 + floor(random() * 26)::int) ||
+                chr(65 + floor(random() * 26)::int) || chr(65 + floor(random() * 26)::int) ||
+                lpad(floor(random() * 100)::int::text, 2, '0'),
+                (ARRAY['Pathfinder Express', 'Turbus', 'Pullman Bus', 'Cóndor Bus', 'Buses Romani'])[1 + floor(random() * 5)::int],
+                (ARRAY['ACTIVO', 'ACTIVO', 'ACTIVO', 'ACTIVO', 'EN_MANTENCION', 'INACTIVO'])[1 + floor(random() * 6)::int],
+                NOW(),
+                NOW()
+              FROM generate_series(1, 10), driver_arr
+              WHERE array_length(driver_arr.ids, 1) > 0
+              ON CONFLICT (patente) DO NOTHING;
+              SQL
+
+              ACTIVE_BUS_IDS=$(psql -h postgres-buses -U "$PGUSER" -d pathfinder_buses -tAc "SELECT string_agg(id::text, ',') FROM buses WHERE estado = 'ACTIVO';")
+              if [ -z "$ACTIVE_BUS_IDS" ]; then
+                echo "ERROR: No hay buses activos para semillar travels." >&2
+                exit 1
+              fi
+
+              echo "=== 3/3 Semillando pathfinder_rutas ==="
+              psql -h postgres-rutas -U "$PGUSER" -d pathfinder_rutas -v ON_ERROR_STOP=1 -v active_bus_ids="$ACTIVE_BUS_IDS" <<'SQL'
+              CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+              INSERT INTO cities (nombre, pais, region)
+              VALUES
+                ('Santiago', 'Chile', 'Metropolitana'),
+                ('Valparaíso', 'Chile', 'Valparaíso'),
+                ('Viña del Mar', 'Chile', 'Valparaíso'),
+                ('La Serena', 'Chile', 'Coquimbo'),
+                ('Coquimbo', 'Chile', 'Coquimbo'),
+                ('Concepción', 'Chile', 'Biobío'),
+                ('Temuco', 'Chile', 'La Araucanía'),
+                ('Puerto Montt', 'Chile', 'Los Lagos')
+              ON CONFLICT DO NOTHING;
+
+              WITH city_pairs AS (
+                SELECT c1.id AS inicio, c2.id AS destino
+                FROM cities c1
+                JOIN cities c2 ON c1.id <> c2.id
+                ORDER BY random()
+                LIMIT 12
+              )
+              INSERT INTO routes (id, inicio, destino, updated_at, created_at)
+              SELECT gen_random_uuid(), inicio, destino, NOW(), NOW()
+              FROM city_pairs
+              ON CONFLICT (inicio, destino) DO NOTHING;
+
+              WITH route_pool AS (
+                SELECT ARRAY(SELECT id FROM routes) AS ids
+              ),
+              bus_pool AS (
+                SELECT string_to_array(:'active_bus_ids', ',')::uuid[] AS ids
+              )
+              INSERT INTO travels (
+                id, rute_id, bus_id, costo, divisa, duracion_minutos,
+                hora_salida, dias_operacion, activo, updated_at, created_at
+              )
+              SELECT
+                gen_random_uuid(),
+                route_pool.ids[1 + floor(random() * array_length(route_pool.ids, 1))::int],
+                bus_pool.ids[1 + floor(random() * array_length(bus_pool.ids, 1))::int],
+                (2500 + floor(random() * 20)::int * 1000),
+                'CLP',
+                (30 + floor(random() * 15)::int * 30),
+                make_time(6 + floor(random() * 16)::int, (ARRAY[0, 15, 30, 45])[1 + floor(random() * 4)::int], 0),
+                CASE floor(random() * 5)::int
+                  WHEN 0 THEN ARRAY[1,2,3,4,5]
+                  WHEN 1 THEN ARRAY[1,2,3,4,5,6,7]
+                  WHEN 2 THEN ARRAY[6,7]
+                  WHEN 3 THEN ARRAY[1,3,5]
+                  ELSE ARRAY[2,4,6]
+                END,
+                TRUE,
+                NOW(),
+                NOW()
+              FROM generate_series(1, 20), route_pool, bus_pool
+              WHERE array_length(route_pool.ids, 1) > 0
+                AND array_length(bus_pool.ids, 1) > 0;
+              SQL
+
+              echo "Seed completado exitosamente."

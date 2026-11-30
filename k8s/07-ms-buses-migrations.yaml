@@ -1,0 +1,70 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-ms-buses
+  namespace: pathfinder
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: postgres:16-alpine
+          env:
+            - name: PGHOST
+              value: postgres-buses
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: pathfinder_buses
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: POSTGRES_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: pathfinder-secrets
+                  key: POSTGRES_PASSWORD
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              echo "Esperando PostgreSQL de buses..."
+              until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE"; do
+                sleep 2
+              done
+
+              psql -v ON_ERROR_STOP=1 -c '
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                  version TEXT PRIMARY KEY,
+                  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );'
+
+              for file in /migrations/*.up.sql; do
+                [ -f "$file" ] || continue
+                version=$(basename "$file")
+                echo "Aplicando o verificando: $version"
+                {
+                  echo "SELECT pg_advisory_xact_lock(72419031);"
+                  printf "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '%s') AS already_applied \\gset\n" "$version"
+                  echo "\\if :already_applied"
+                  echo "  \\echo Ya aplicada: $version"
+                  echo "\\else"
+                  printf "  \\i /migrations/%s\n" "$version"
+                  printf "  INSERT INTO schema_migrations(version) VALUES ('%s');\n" "$version"
+                  echo "\\endif"
+                } | psql -v ON_ERROR_STOP=1 --single-transaction
+              done
+
+              echo "Migraciones aplicadas:"
+              psql -c 'SELECT version, applied_at FROM schema_migrations ORDER BY version;'
+          volumeMounts:
+            - name: migrations
+              mountPath: /migrations
+              readOnly: true
+      volumes:
+        - name: migrations
+          configMap:
+            name: ms-buses-migrations
