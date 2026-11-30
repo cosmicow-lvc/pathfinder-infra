@@ -72,15 +72,15 @@ spec:
 
               WITH new_users AS (
                 INSERT INTO users ("Id", "Email", "PasswordHash", "Nombre", "Activo", "UpdatedAt", "CreatedAt")
-                SELECT
-                  gen_random_uuid(),
-                  'user.' || substr(md5(random()::text), 1, 8) || '@pathfinder.cl',
-                  crypt('Pathfinder123!', gen_salt('bf', 12)),
-                  (ARRAY['Camila Soto', 'Matías Rojas', 'Valentina Muñoz', 'Benjamín Silva', 'Sofía Contreras', 'Tomás Herrera'])[1 + floor(random() * 6)::int],
-                  TRUE,
-                  NOW(),
-                  NOW()
-                FROM generate_series(1, 5)
+                SELECT gen_random_uuid(), email, crypt('Pathfinder123!', gen_salt('bf', 12)), nombre, TRUE, NOW(), NOW()
+                FROM (VALUES
+                  ('user.camila@pathfinder.cl', 'Camila Soto'),
+                  ('user.matias@pathfinder.cl', 'Matías Rojas'),
+                  ('user.valentina@pathfinder.cl', 'Valentina Muñoz'),
+                  ('user.benjamin@pathfinder.cl', 'Benjamín Silva'),
+                  ('user.sofia@pathfinder.cl', 'Sofía Contreras')
+                ) AS seed_users(email, nombre)
+                WHERE NOT EXISTS (SELECT 1 FROM users WHERE users."Email" = seed_users.email)
                 RETURNING "Id"
               )
               INSERT INTO roles_users ("UserId", "RoleId", "AssignedAt")
@@ -94,13 +94,17 @@ spec:
 
               WITH inserted_drivers AS (
                 INSERT INTO driver (id, nombre, telefono, rut, activo)
-                SELECT
-                  gen_random_uuid(),
-                  (ARRAY['Carlos Pérez', 'Juan González', 'María López', 'Pedro Martínez', 'Ana Díaz', 'Luis Morales', 'Elena Castro', 'Diego Vargas'])[1 + floor(random() * 8)::int],
-                  '+569' || (10000000 + floor(random() * 89999999)::bigint)::text,
-                  (10000000 + floor(random() * 15000000)::bigint)::text || '-' || (ARRAY['0','1','2','3','4','5','6','7','8','9','K'])[1 + floor(random() * 11)::int],
-                  TRUE
-                FROM generate_series(1, 8)
+                SELECT gen_random_uuid(), nombre, telefono, rut, TRUE
+                FROM (VALUES
+                  ('Carlos Pérez', '+56910000001', '10000001-1'),
+                  ('Juan González', '+56910000002', '10000002-2'),
+                  ('María López', '+56910000003', '10000003-3'),
+                  ('Pedro Martínez', '+56910000004', '10000004-4'),
+                  ('Ana Díaz', '+56910000005', '10000005-5'),
+                  ('Luis Morales', '+56910000006', '10000006-6'),
+                  ('Elena Castro', '+56910000007', '10000007-7'),
+                  ('Diego Vargas', '+56910000008', '10000008-8')
+                ) AS seed_drivers(nombre, telefono, rut)
                 ON CONFLICT (rut) DO NOTHING
                 RETURNING id
               ),
@@ -113,17 +117,19 @@ spec:
                 SELECT ARRAY(SELECT id FROM driver_pool) AS ids
               )
               INSERT INTO buses (id, driver_id, patente, empresa, estado, updated_at, created_at)
-              SELECT
-                gen_random_uuid(),
-                driver_arr.ids[1 + floor(random() * array_length(driver_arr.ids, 1))::int],
-                chr(65 + floor(random() * 26)::int) || chr(65 + floor(random() * 26)::int) ||
-                chr(65 + floor(random() * 26)::int) || chr(65 + floor(random() * 26)::int) ||
-                lpad(floor(random() * 100)::int::text, 2, '0'),
-                (ARRAY['Pathfinder Express', 'Turbus', 'Pullman Bus', 'Cóndor Bus', 'Buses Romani'])[1 + floor(random() * 5)::int],
-                (ARRAY['ACTIVO', 'ACTIVO', 'ACTIVO', 'ACTIVO', 'EN_MANTENCION', 'INACTIVO'])[1 + floor(random() * 6)::int],
-                NOW(),
-                NOW()
-              FROM generate_series(1, 10), driver_arr
+              SELECT gen_random_uuid(), driver_arr.ids[1 + ((seed_bus.n - 1) % array_length(driver_arr.ids, 1))], seed_bus.patente, seed_bus.empresa, seed_bus.estado, NOW(), NOW()
+              FROM (VALUES
+                (1, 'PF1001', 'Pathfinder Express', 'ACTIVO'),
+                (2, 'PF1002', 'Turbus', 'ACTIVO'),
+                (3, 'PF1003', 'Pullman Bus', 'ACTIVO'),
+                (4, 'PF1004', 'Cóndor Bus', 'ACTIVO'),
+                (5, 'PF1005', 'Buses Romani', 'ACTIVO'),
+                (6, 'PF1006', 'Pathfinder Express', 'ACTIVO'),
+                (7, 'PF1007', 'Turbus', 'EN_MANTENCION'),
+                (8, 'PF1008', 'Pullman Bus', 'INACTIVO'),
+                (9, 'PF1009', 'Cóndor Bus', 'ACTIVO'),
+                (10, 'PF1010', 'Buses Romani', 'ACTIVO')
+              ) AS seed_bus(n, patente, empresa, estado), driver_arr
               WHERE array_length(driver_arr.ids, 1) > 0
               ON CONFLICT (patente) DO NOTHING;
               SQL
@@ -192,7 +198,8 @@ spec:
                 NOW()
               FROM generate_series(1, 20), route_pool, bus_pool
               WHERE array_length(route_pool.ids, 1) > 0
-                AND array_length(bus_pool.ids, 1) > 0;
+                AND array_length(bus_pool.ids, 1) > 0
+                AND NOT EXISTS (SELECT 1 FROM travels);
               SQL
 
               echo "Seed completado exitosamente."

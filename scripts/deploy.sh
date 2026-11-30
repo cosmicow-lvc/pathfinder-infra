@@ -30,7 +30,7 @@ docker build -t "${images[0]}" ./ms-auth
 docker build -t "${images[1]}" ./ms-buses
 docker build -t "${images[2]}" ./ms-rutas/ms_rutas
 docker build -t "${images[3]}" ./mcp-server/mcp-optimizer
-docker build -t "${images[4]}" ./gateway/bbf-gateway
+docker build -t "${images[4]}" ../pathfinder-bff-gateway/bbf-gateway
 
 log "Importando imágenes al nodo Kind, si corresponde"
 if docker inspect "$K8S_NODE" >/dev/null 2>&1; then
@@ -83,4 +83,11 @@ for deployment in ms-auth ms-buses ms-rutas mcp-optimizer bbf-gateway; do
 done
 
 log "Estado final"
+kubectl delete job seed-databases -n "$NAMESPACE" --ignore-not-found=true
+kubectl apply -f k8s/08-seed-databases.yaml
+kubectl wait --for=condition=complete job/seed-databases -n "$NAMESPACE" --timeout=180s || {
+  kubectl logs job/seed-databases -n "$NAMESPACE" --all-containers=true || true
+  die "Fallaron los seeds de las bases de datos"
+}
+
 kubectl get pods,svc,pvc,jobs -n "$NAMESPACE" -o wide
