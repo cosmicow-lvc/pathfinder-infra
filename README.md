@@ -48,23 +48,77 @@ Para borrar también los datos persistidos y empezar de cero:
 ```powershell
 docker compose down -v
 ```
-## Despliegue en Kubernetes Local
+# Despliegue en Kubernetes Local
 
-Para ejecutar todo el ecosistema de **Pathfinder** en Kubernetes utilizamos un clúster local (mediante **Docker Desktop** o **kind**) bajo el namespace `pathfinder`.
+Para levantar el entorno de Pathfinder en Kubernetes utilizamos un clúster local (mediante Docker Desktop o `kind`) dentro de un namespace dedicado llamado `pathfinder`.
 
-### 1. Requisitos previos
-* **Con Docker Desktop (Recomendado):**
-  1. Abrir **Docker Desktop** -> **Settings** -> **Kubernetes**.
-  2. Marcar **Enable Kubernetes** y hacer clic en **Apply & restart** hasta que el indicador de estado esté en verde.
-* **Con `kind` (Alternativa):**
-  1. Ejecutar `kind create cluster --config kind-config.yaml` desde la raíz del repositorio (expone los puertos `3000` para el BFF y `3001` para `mcp-optimizer`).
+## 1. Requisitos previos y arranque del clúster
 
-### 2. Creación del namespace y configuración de contexto
-Ejecutar en la terminal para inicializar el espacio de trabajo del proyecto:
+Elige una de las dos alternativas para inicializar el clúster local.
+
+### Opción A: Docker Desktop (recomendado)
+
+1. Abre **Docker Desktop > Settings > Kubernetes**.
+2. Marca **Enable Kubernetes** y haz clic en **Apply & restart**.
+3. Espera hasta que el indicador inferior de Kubernetes esté en verde.
+
+> **Nota:** con el aprovisionador `kubeadm` de Docker Desktop, Kubernetes comparte las imágenes del daemon local de Docker, por lo que cualquier imagen construida con `docker build` queda disponible para los pods. Esto no ocurre automáticamente con el aprovisionador `kind`.
+
+### Opción B: `kind` (alternativa)
+
+Desde la raíz del repositorio, ejecuta:
+
+```bash
+kind create cluster --config kind-config.yaml
+```
+
+Este archivo ya deja mapeados los puertos `3000` para el BFF y `3001` para `mcp-optimizer`.
+
+Cada imagen construida localmente debe cargarse en el clúster:
+
+```bash
+kind load docker-image <imagen>:<tag> --name <nombre-del-cluster>
+```
+
+## 2. Creación del namespace y configuración del contexto
+
+Una vez activo el clúster, verifica el nodo, crea el namespace `pathfinder` y configúralo como espacio de trabajo por defecto en tu terminal:
 
 ```bash
 kubectl get nodes
 kubectl apply -f k8s/00-namespace.yaml
 kubectl config set-context --current --namespace=pathfinder
+```
 
+Para confirmar que quedaste trabajando en el namespace correcto, ejecuta:
+
+```bash
 kubectl get ns pathfinder && kubectl config view --minify | grep namespace:
+```
+
+## 3. Variables de entorno y credenciales (`ConfigMap` y `Secret`)
+
+Antes de desplegar las bases de datos y los microservicios, crea tu archivo local de credenciales a partir de la plantilla:
+
+```bash
+cp k8s/02-secrets.example.yaml k8s/02-secrets.yaml
+```
+
+Edita `k8s/02-secrets.yaml` y reemplaza `ANTHROPIC_API_KEY` con tu clave válida. Luego carga ambas configuraciones en el clúster:
+
+```bash
+kubectl apply -f k8s/01-configmap.yaml
+kubectl apply -f k8s/02-secrets.yaml
+```
+
+Para verificar que ambos recursos quedaron registrados en el namespace:
+
+```bash
+kubectl get configmap pathfinder-config && kubectl get secret pathfinder-secrets
+```
+
+> **Nota de seguridad:** el archivo `k8s/02-secrets.yaml` está ignorado en `.gitignore` para evitar subir claves reales al repositorio.
+
+## Notas de integración entre servicios
+
+- **Listado de conductores (`buses.driver.list`):** en `gateway/bbf-gateway/src/buses/buses.service.ts`, el método `listDrivers()` normaliza la respuesta de Kafka de `ms-buses` extrayendo `response.items` (manteniendo compatibilidad con arreglos directos `[]`) para cumplir con el contrato `[Driver!]!` de GraphQL sin modificar el servicio en Go.
