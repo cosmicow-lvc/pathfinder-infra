@@ -1,4 +1,55 @@
 services:
+  postgres-auth:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: pathfinder_auth
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${AUTH_POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-auth-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d pathfinder_auth"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  postgres-buses:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: pathfinder_buses
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${BUSES_POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "127.0.0.1:55433:5432"
+    volumes:
+      - postgres-buses-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d pathfinder_buses"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  postgres-rutas:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: pathfinder_rutas
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${RUTAS_POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "127.0.0.1:55434:5432"
+    volumes:
+      - postgres-rutas-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d pathfinder_rutas"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
   kafka:
     image: apache/kafka:3.9.0
     ports:
@@ -17,6 +68,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_NUM_PARTITIONS: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
@@ -31,56 +83,25 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  postgres-auth:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: pathfinder_auth
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "127.0.0.1:55432:5432"
-    volumes:
-      - postgres-auth-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d pathfinder_auth"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
-
-  postgres-buses:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: pathfinder_buses
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "127.0.0.1:55433:5432"
-    volumes:
-      - postgres-buses-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d pathfinder_buses"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
-
-  postgres-rutas:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: pathfinder_rutas
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "127.0.0.1:55434:5432"
-    volumes:
-      - postgres-rutas-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d pathfinder_rutas"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
+  kafka-init-topics:
+    image: apache/kafka:3.9.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        topics="buses.driver.list buses.driver.create buses.bus.list buses.bus.get buses.bus.create buses.bus.change-status buses.commands.v1 bus.validate bus.status.changed travel.created buses.validation.requests.v1 buses.events.v1 bff.replies.v1 routes.replies.v1 bus.validate.reply rutas.city.list rutas.city.get rutas.city.create rutas.city.update rutas.city.delete rutas.ruta.list rutas.ruta.get rutas.ruta.create rutas.ruta.delete rutas.travel.list rutas.travel.get rutas.travel.create rutas.travel.update"
+        for topic in $$topics; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$topic" --partitions 1 --replication-factor 1
+        done
+        for topic in rutas.city.list rutas.city.get rutas.city.create rutas.city.update rutas.city.delete rutas.ruta.list rutas.ruta.get rutas.ruta.create rutas.ruta.delete rutas.travel.list rutas.travel.get rutas.travel.create rutas.travel.update; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$topic.reply" --partitions 1 --replication-factor 1
+        done
+        for topic in buses.driver.list buses.driver.create buses.bus.list buses.bus.get buses.bus.create buses.bus.change-status; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$topic.reply" --partitions 1 --replication-factor 1
+        done
+    restart: "no"
 
   kafka-ui:
     image: provectuslabs/kafka-ui:v0.7.2
@@ -92,6 +113,149 @@ services:
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
     ports:
       - "127.0.0.1:8088:8080"
+    restart: unless-stopped
+
+  ms-auth:
+    image: pathfinder/ms-auth:local
+    build:
+      context: ./ms-auth
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: "http://+:8080"
+      ASPNETCORE_ENVIRONMENT: Production
+      Jwt__SigningKey: "${JWT_SIGNING_KEY:-pathfinder-development-signing-key-at-least-32-bytes}"
+      Jwt__Issuer: "pathfinder-ms-auth"
+      Jwt__Audience: "pathfinder-bff"
+      ConnectionStrings__AuthDatabase: "Host=postgres-auth;Port=5432;Database=pathfinder_auth;Username=postgres;Password=${AUTH_POSTGRES_PASSWORD:-postgres}"
+    depends_on:
+      postgres-auth:
+        condition: service_healthy
+    expose:
+      - "8080"
+    restart: unless-stopped
+
+  buses-migrate:
+    image: migrate/migrate:v4.18.3
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until nc -z postgres-buses 5432; do sleep 1; done
+        migrate -path /migrations -database "postgres://postgres:${BUSES_POSTGRES_PASSWORD:-postgres}@postgres-buses:5432/pathfinder_buses?sslmode=disable" up
+    volumes:
+      - ./ms-buses/migrations:/migrations:ro
+    depends_on:
+      postgres-buses:
+        condition: service_healthy
+    restart: "no"
+
+  ms-buses:
+    image: pathfinder/ms-buses:local
+    build:
+      context: ./ms-buses
+      dockerfile: Dockerfile
+    environment:
+      APP_ENV: production
+      PORT: "8080"
+      POSTGRES_DSN: "postgres://postgres:${BUSES_POSTGRES_PASSWORD:-postgres}@postgres-buses:5432/pathfinder_buses?sslmode=disable"
+      KAFKA_BROKERS: "kafka:29092"
+      KAFKA_TOPIC: "bus.status.changed"
+      KAFKA_BFF_COMMANDS_TOPIC: "buses.commands.v1"
+      KAFKA_BUS_VALIDATION_TOPIC: "buses.validation.requests.v1"
+      KAFKA_REPLY_TOPICS: "bff.replies.v1,routes.replies.v1,bus.validate.reply"
+      KAFKA_CONSUMER_GROUP: "pathfinder-buses-bff-v1"
+      KAFKA_ROUTES_CONSUMER_GROUP: "pathfinder-buses-routes-v1"
+    depends_on:
+      postgres-buses:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init-topics:
+        condition: service_completed_successfully
+      buses-migrate:
+        condition: service_completed_successfully
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  ms-rutas:
+    image: pathfinder/ms-rutas:local
+    build:
+      context: ./ms-rutas/ms_rutas
+      dockerfile: Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-rutas:5432/pathfinder_rutas"
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: "${RUTAS_POSTGRES_PASSWORD:-postgres}"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+      SERVER_PORT: "8080"
+      FLYWAY_ENABLED: "true"
+    depends_on:
+      postgres-rutas:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init-topics:
+        condition: service_completed_successfully
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  mcp-optimizer:
+    image: pathfinder/mcp-optimizer:local
+    build:
+      context: ./mcp-server/mcp-optimizer
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      MCP_API_TOKEN: "${MCP_API_TOKEN:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      ANTHROPIC_MODEL: "${ANTHROPIC_MODEL:-}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://localhost:3001}"
+    expose:
+      - "3000"
+    restart: unless-stopped
+
+  bbf-gateway:
+    image: pathfinder/bbf-gateway:local
+    build:
+      context: ../pathfinder-bff-gateway/bbf-gateway
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:3100:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      CORS_ORIGIN: "http://localhost:3001"
+      AUTH_GRPC_URL: "ms-auth:8080"
+      MCP_OPTIMIZER_URL: "http://mcp-optimizer:3000"
+      MCP_API_TOKEN: "${MCP_API_TOKEN:-}"
+      KAFKA_BROKERS: "kafka:29092"
+      KAFKA_CLIENT_ID: "pathfinder-docker"
+      KAFKA_GROUP_ID: "bff-gateway-client"
+    depends_on:
+      ms-auth:
+        condition: service_started
+      ms-buses:
+        condition: service_healthy
+      ms-rutas:
+        condition: service_healthy
+      mcp-optimizer:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

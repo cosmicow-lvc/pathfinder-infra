@@ -15,27 +15,68 @@ services:
   ms-auth:
     image: pathfinder/ms-auth:local
     build: ./ms-auth
+    environment:
+      ASPNETCORE_URLS: "http://+:8080"
+      Jwt__SigningKey: "${JWT_SIGNING_KEY:-pathfinder-development-signing-key-at-least-32-bytes}"
+      Jwt__Issuer: "pathfinder-ms-auth"
+      Jwt__Audience: "pathfinder-bff"
+      ConnectionStrings__AuthDatabase: "Host=postgres-auth;Port=5432;Database=pathfinder_auth;Username=postgres;Password=${AUTH_POSTGRES_PASSWORD:-postgres}"
+    depends_on:
+      - postgres-auth
   ms-buses:
     image: pathfinder/ms-buses:local
     build: ./ms-buses
+    environment:
+      APP_ENV: production
+      PORT: "8080"
+      POSTGRES_DSN: "postgres://postgres:${BUSES_POSTGRES_PASSWORD:-postgres}@postgres-buses:5432/pathfinder_buses?sslmode=disable"
+      KAFKA_BROKERS: "kafka:29092"
+      KAFKA_TOPIC: "bus.status.changed"
+      KAFKA_BFF_COMMANDS_TOPIC: "buses.commands.v1"
+      KAFKA_BUS_VALIDATION_TOPIC: "buses.validation.requests.v1"
+      KAFKA_REPLY_TOPICS: "bff.replies.v1,routes.replies.v1,bus.validate.reply"
+      KAFKA_CONSUMER_GROUP: "pathfinder-buses-bff-v1"
+      KAFKA_ROUTES_CONSUMER_GROUP: "pathfinder-buses-routes-v1"
+    depends_on:
+      - postgres-buses
+      - kafka
   ms-rutas:
     image: pathfinder/ms-rutas:local
     build: ./ms-rutas/ms_rutas
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-rutas:5432/pathfinder_rutas"
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: "${RUTAS_POSTGRES_PASSWORD:-postgres}"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+      SERVER_PORT: "8080"
+      FLYWAY_ENABLED: "true"
+    depends_on:
+      - postgres-rutas
+      - kafka
   mcp-optimizer:
     image: pathfinder/mcp-optimizer:local
     build: ./mcp-server/mcp-optimizer
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      MCP_API_TOKEN: "${MCP_API_TOKEN:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      ANTHROPIC_MODEL: "${ANTHROPIC_MODEL:-}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://localhost:3001}"
   bbf-gateway:
     build:
-      context: ./gateway/bbf-gateway
+      context: ../pathfinder-bff-gateway/bbf-gateway
       dockerfile: Dockerfile
     image: pathfinder/bbf-gateway:local
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3100:3000"
     environment:
       NODE_ENV: production
       PORT: 3000
       CORS_ORIGIN: "http://localhost:3001"
-      AUTH_GRPC_URL: "ms-auth:50051"
+      AUTH_GRPC_URL: "ms-auth:8080"
       MCP_OPTIMIZER_URL: "http://mcp-optimizer:3000"
       KAFKA_BROKERS: "kafka:29092"
       KAFKA_CLIENT_ID: "pathfinder-docker"
