@@ -218,6 +218,9 @@ services:
     build:
       context: ./mcp-server/mcp-optimizer
       dockerfile: Dockerfile
+    env_file:
+      - path: .env
+        required: false
     environment:
       NODE_ENV: production
       HOST: "0.0.0.0"

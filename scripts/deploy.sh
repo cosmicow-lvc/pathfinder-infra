@@ -5,6 +5,14 @@ export MSYS_NO_PATHCONV=1
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env}"
+if [[ -f "$ENV_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+fi
+
 NAMESPACE="${NAMESPACE:-pathfinder}"
 K8S_NODE="${K8S_NODE:-desktop-control-plane}"
 ROLLOUT_TIMEOUT="${ROLLOUT_TIMEOUT:-240s}"
